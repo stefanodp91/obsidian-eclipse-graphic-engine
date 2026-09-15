@@ -7,6 +7,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-09-15
+
+Patch for baked cel outlines on meshes whose world matrix is frozen before the bake. It also carries
+the documentation and tooling changes that waited on `main` for a runtime change, as the release rule
+requires. The withdrawn 0.2.2 number is not reused, so this patch follows 0.2.1 directly.
+
 ### Changed
 
 - The sensitive-data gate names the packages that are allowed instead of a consumer's identifiers.
@@ -175,7 +181,8 @@ new release commit and therefore differ from the ones published on 2026-09-06.
 
 - Initial independent release of the Babylon.js core, Capacitor adapters and Endless Shark sample.
 
-[Unreleased]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.2.1...v0.2.3
 [0.2.1]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.1.0...v0.1.1
