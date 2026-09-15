@@ -590,6 +590,19 @@ function tryBakeCelHull(
     data.colors = newCol;
     if (newUv) data.uvs = newUv;
     data.applyToMesh(mesh, false);
+    // ⚠️ New geometry makes Babylon rebuild the bounding box with the IDENTITY matrix
+    // (`Geometry._updateBoundingInfo` → `BoundingBox.reConstruct` without a world matrix), and
+    // only the next world-matrix evaluation moves it back into place. A mesh whose world matrix
+    // was frozen before this bake never gets that evaluation — a static prop placed and frozen by
+    // its spawner, then baked by the per-frame sweep: its world box stays around the model's local
+    // origin, frustum culling drops the mesh and every bounding-box intersection test misses it.
+    // The box is refreshed here against the cached world matrix, which a frozen matrix still
+    // provides. A thin-instance master takes the thin-instance refresh instead: the plain one
+    // would shrink its box back to the base geometry and drop the instances it covers.
+    if (!mesh.doNotSyncBoundingInfo) {
+        if (mesh.thinInstanceCount > 0) mesh.thinInstanceRefreshBoundingInfo(true);
+        else mesh.refreshBoundingInfo();
+    }
     // ⚠️ THE black of merged meshes, found with an isolated repro (2026-08-08).
     // `mergeFaceted` goes through `convertToFlatShadedMesh`, which in Babylon is
     // `_convertToUnIndexedMesh(true)`: the mesh comes out marked UNINDEXED and the

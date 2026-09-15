@@ -19,6 +19,19 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the normal state. These entries are themselves documentation and tooling, and stay here by that
   rule.
 
+### Fixed
+
+- Keep the world bounding box of a mesh whose world matrix was frozen before its outline hull was
+  baked. Baking replaces the geometry, Babylon rebuilds the bounding box of new geometry with the
+  identity matrix, and a frozen matrix is never evaluated again: the box stayed around the model's
+  local origin, so frustum culling dropped the mesh and bounding-box intersection tests never
+  reached it. A static prop placed and frozen by its spawner, then baked by the per-frame sweep,
+  disappeared from the screen and from collisions. The bake now refreshes the box against the
+  cached world matrix; thin-instance masters take the thin-instance refresh, so their box still
+  covers every instance.
+
+## [0.2.1] - 2026-09-08
+
 Cumulative patch for lifecycle guards, render scheduling and baked cel outlines.
 
 Re-cut on 2026-09-08 to absorb the documentation and source-comment changes that had followed it.
