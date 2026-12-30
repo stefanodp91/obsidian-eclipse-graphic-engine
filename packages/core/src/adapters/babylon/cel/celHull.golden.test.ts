@@ -16,6 +16,14 @@ const SHAPES: Record<string, (scene: Scene) => Mesh> = {
     cone: (s) => MeshBuilder.CreateCylinder('cone', { height: 1, diameterTop: 0, diameterBottom: 0.3, tessellation: 9 }, s),
     // Its opposite walls are close enough to thin the hull: the wall search shows in the digest.
     slab: (s) => MeshBuilder.CreateIcoSphere('slab', { radiusX: 0.2, radiusY: 0.03, radiusZ: 0.2, subdivisions: 3 }, s),
+    // Mirrored and exported models carry negative zeros: the averaged normals have to keep them.
+    negativeZeros: (s) => {
+        const mesh = MeshBuilder.CreateCylinder('zeros', { height: 0.5, diameter: 0.3, tessellation: 8 }, s);
+        for (const kind of [VertexBuffer.PositionKind, VertexBuffer.NormalKind]) {
+            mesh.setVerticesData(kind, mesh.getVerticesData(kind)!.map((value) => (value === 0 ? -0 : value)));
+        }
+        return mesh;
+    },
     openTube: (s) => MeshBuilder.CreateCylinder('open', { height: 1, diameter: 0.3, cap: Mesh.NO_CAP }, s),
     mixed: (s) => {
         const parts = [
