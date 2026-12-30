@@ -17,7 +17,11 @@ export interface MasterTickOpts {
 
 export function installMasterTick(scene: Scene, opts?: MasterTickOpts): void {
     interface NamedCb { fn: () => void; name: string }
-    const callbacks: NamedCb[] = [];
+    /** A callback removed while a frame is running leaves a hole, closed when the frame ends:
+     *  shifting the list under the loop would make it skip the callback that follows. */
+    const callbacks: (NamedCb | null)[] = [];
+    let running = 0;
+    let holes = false;
     let masterAttached = false;
     const instrumented = Boolean(opts?.onCallbackTick);
 
@@ -60,32 +64,41 @@ export function installMasterTick(scene: Scene, opts?: MasterTickOpts): void {
         }
     };
 
+    const closeHoles = (): void => {
+        let kept = 0;
+        for (const cb of callbacks) if (cb) callbacks[kept++] = cb;
+        callbacks.length = kept;
+        holes = false;
+    };
+
+    const runPlain = (cb: NamedCb): void => {
+        try { cb.fn(); }
+        catch (e) { onCallbackError(cb.name, e); }
+    };
+    const runTimed = (cb: NamedCb): void => {
+        const t0 = performance.now();
+        runPlain(cb);
+        opts!.onCallbackTick!(cb.name, performance.now() - t0);
+    };
+    const run = instrumented ? runTimed : runPlain;
+
+    const runFrame = (): void => {
+        running++;
+        try {
+            // The length is read on every turn: a callback added during the frame runs in it.
+            for (let i = 0; i < callbacks.length; i++) {
+                const cb = callbacks[i];
+                if (cb) run(cb);
+            }
+            if (instrumented) opts!.onFrameEnd?.();
+        } finally {
+            if (--running === 0 && holes) closeHoles();
+        }
+    };
+
     const attachMaster = () => {
         if (masterAttached) return;
-        if (instrumented) {
-            scene.onBeforeRenderObservable.add(() => {
-                const list = callbacks;
-                for (let i = 0; i < list.length; i++) {
-                    const cb = list[i];
-                    if (!cb) continue;
-                    const t0 = performance.now();
-                    try { cb.fn(); }
-                    catch (e) { onCallbackError(cb.name, e); }
-                    opts!.onCallbackTick!(cb.name, performance.now() - t0);
-                }
-                opts!.onFrameEnd?.();
-            });
-        } else {
-            scene.onBeforeRenderObservable.add(() => {
-                const list = callbacks;
-                for (let i = 0; i < list.length; i++) {
-                    const cb = list[i];
-                    if (!cb) continue;
-                    try { cb.fn(); }
-                    catch (e) { onCallbackError(cb.name, e); }
-                }
-            });
-        }
+        scene.onBeforeRenderObservable.add(runFrame);
         masterAttached = true;
     };
 
@@ -98,7 +111,10 @@ export function installMasterTick(scene: Scene, opts?: MasterTickOpts): void {
         attachMaster();
     };
     sceneAny.unregisterBeforeRender = (fn: () => void) => {
-        const i = callbacks.findIndex((c) => c.fn === fn);
-        if (i >= 0) callbacks.splice(i, 1);
+        const i = callbacks.findIndex((c) => c?.fn === fn);
+        if (i < 0) return;
+        callbacks[i] = null;
+        if (running > 0) holes = true;
+        else closeHoles();
     };
 }
