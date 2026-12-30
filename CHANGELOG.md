@@ -32,6 +32,12 @@ on again. No public export or signature changes, and the baked geometry is the s
   the frame is running, as a callback that unregisters itself does. Removal and addition during a
   frame now behave as on a bare Babylon scene.
 
+### Known issues
+
+- On an iPhone 13, one level of the game used for the measurements misses about one more frame right
+  after play starts. The cause is not known; see the
+  [release notes](docs/releases/0.2.4.md#measured-effect).
+
 ## [0.2.3] - 2026-09-15
 
 Patch for baked cel outlines on meshes whose world matrix is frozen before the bake. It also carries
