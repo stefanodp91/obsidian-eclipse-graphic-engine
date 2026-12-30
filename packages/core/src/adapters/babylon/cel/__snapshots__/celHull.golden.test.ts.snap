@@ -1,0 +1,50 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`emits the same buffers for box 1`] = `
+{
+  "culled": "cd654717d64a91df",
+  "twoSided": "cd654717d64a91df",
+}
+`;
+
+exports[`emits the same buffers for cone 1`] = `
+{
+  "culled": "390f88963e46ecb9",
+  "twoSided": "390f88963e46ecb9",
+}
+`;
+
+exports[`emits the same buffers for flatSphere 1`] = `
+{
+  "culled": "cadbd6998cb24cc4",
+  "twoSided": "cadbd6998cb24cc4",
+}
+`;
+
+exports[`emits the same buffers for knot 1`] = `
+{
+  "culled": "6e2654da76f51ef9",
+  "twoSided": "6e2654da76f51ef9",
+}
+`;
+
+exports[`emits the same buffers for mixed 1`] = `
+{
+  "culled": "bce5f7461c94879d",
+  "twoSided": "refused",
+}
+`;
+
+exports[`emits the same buffers for openTube 1`] = `
+{
+  "culled": "refused",
+  "twoSided": "refused",
+}
+`;
+
+exports[`emits the same buffers for smoothSphere 1`] = `
+{
+  "culled": "28290a7bdecf9d20",
+  "twoSided": "28290a7bdecf9d20",
+}
+`;

@@ -17,6 +17,7 @@
 
 import type { Material, Scene } from '@babylonjs/core';
 import { Color3, Mesh, ShaderMaterial, VertexBuffer, VertexData } from '@babylonjs/core';
+import { clusterByPosition, DirectedEdgeCounter } from './hullClusters';
 import { createHullSurfaceQuery } from './hullSurface';
 import { setCelPluginOn } from './CelMaterialPlugin';
 import { CEL_HULL_VERTEX_SHADER, CEL_HULL_FRAGMENT_SHADER } from './celShading.glsl';
@@ -134,11 +135,10 @@ export function createCelHullFactory(
 const bakedHulls = new WeakSet<object>();
 
 /** The REFUSED meshes, and remembering them is mandatory: the production caller
- *  retries every frame (meshes are born empty and get baked on the first frame
- *  with geometry), and without this set every refusal — updatable buffer,
- *  non-Standard material, open components — would redo the ENTIRE ANALYSIS
- *  (clusters, union-find, volumes) sixty times a second on a world that is
- *  already CPU-bound. All the refusal reasons are permanent by construction:
+ *  comes back to a mesh whenever its eligibility is redeclared or a pipeline is
+ *  remounted (see `HullBakeQueue`), and without this set every refusal —
+ *  updatable buffer, non-Standard material, open components — would redo the
+ *  ENTIRE ANALYSIS (clusters, union-find, volumes). All the refusal reasons are permanent by construction:
  *  updatable is a declaration, the material is assigned at birth, the topology
  *  does not change without rebuilding the mesh (and a rebuilt mesh is a new
  *  object). */
@@ -266,19 +266,9 @@ function tryBakeCelHull(
     const uvs = mesh.getVerticesData(VertexBuffer.UVKind);
     const count = positions.length / 3;
 
-    // Smoothed normals: averaged by POSITION (key quantized to a tenth of a
-    // millimeter — the flat-shaded copies coincide exactly, the quantization only
-    // exists to make the float comparison honest).
-    const clusters = new Map<string, [number, number, number]>();
-    for (let v = 0; v < count; v++) {
-        const k = `${Math.round((positions[v * 3] ?? 0) * 1e4)},${Math.round((positions[v * 3 + 1] ?? 0) * 1e4)},${Math.round((positions[v * 3 + 2] ?? 0) * 1e4)}`;
-        const acc = clusters.get(k);
-        if (acc) {
-            acc[0] += normals[v * 3] ?? 0; acc[1] += normals[v * 3 + 1] ?? 0; acc[2] += normals[v * 3 + 2] ?? 0;
-        } else {
-            clusters.set(k, [normals[v * 3] ?? 0, normals[v * 3 + 1] ?? 0, normals[v * 3 + 2] ?? 0]);
-        }
-    }
+    // Smoothed normals: averaged by POSITION (see `clusterByPosition`).
+    const clusters = clusterByPosition(positions, normals);
+    const clusterOf = clusters.of, clusterNormals = clusters.normals;
 
     // ⚠️ The inverted hull only works for CLOSED VOLUMES, and this is the guard
     // that says so. On a PLANE (blade of grass, leaf, petal — much of any
@@ -289,10 +279,11 @@ function tryBakeCelHull(
     // mesh is not a volume and does not get baked: better no stroke at all than a
     // stroke that devours the model.
     let degenerate = 0;
-    for (const n of clusters.values()) {
-        if (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] < 0.25) degenerate++;
+    for (let n = 0; n < clusterNormals.length; n += 3) {
+        const x = clusterNormals[n]!, y = clusterNormals[n + 1]!, z = clusterNormals[n + 2]!;
+        if (x * x + y * y + z * z < 0.25) degenerate++;
     }
-    if (degenerate > clusters.size * 0.05) return false;
+    if (degenerate > clusters.count * 0.05) return false;
 
     // ── TWO PATHS, and the difference is who guarantees the winding ────────
     //
@@ -317,14 +308,8 @@ function tryBakeCelHull(
     //    baked.
     const nativeCulling = mesh.material?.backFaceCulling === true;
 
-    const clusterKeys = [...clusters.keys()];
-    const clusterIndex = new Map<string, number>();
-    clusterKeys.forEach((k, i) => clusterIndex.set(k, i));
-    const keyOf = (v: number): number => {
-        const k = `${Math.round((positions[v * 3] ?? 0) * 1e4)},${Math.round((positions[v * 3 + 1] ?? 0) * 1e4)},${Math.round((positions[v * 3 + 2] ?? 0) * 1e4)}`;
-        return clusterIndex.get(k) ?? 0;
-    };
-    const parent = new Int32Array(clusterKeys.length);
+    const keyOf = (v: number): number => clusterOf[v] ?? 0;
+    const parent = new Int32Array(clusters.count);
     for (let i = 0; i < parent.length; i++) parent[i] = i;
     const find = (x: number): number => {
         let r = x;
@@ -382,29 +367,22 @@ function tryBakeCelHull(
     // no opposite = open border. In both cases the component gets no hull —
     // better no ink stroke than a black mesh. Collapsed triangles (two coincident corners) are neutral: all of
     // their edges must be ignored, or their fake edge pair closes twice.
-    const EDGE_K = 1 << 21; // cluster id < 2^21 ⇒ key a*2^21+b within safe integers
-    const dirEdges = new Map<number, number>();
-    const edgeOf = (a: number, b: number): number => a * EDGE_K + b;
+    const edges = new DirectedEdgeCounter(indices.length);
     for (let i = 0; i < indices.length; i += 3) {
         const ca = keyOf(indices[i] ?? 0), cb = keyOf(indices[i + 1] ?? 0), cc = keyOf(indices[i + 2] ?? 0);
         if (ca === cb || cb === cc || cc === ca) continue;
-        for (const [a, b] of [[ca, cb], [cb, cc], [cc, ca]] as const) {
-            if (a === b) continue;
-            const k = edgeOf(a, b);
-            dirEdges.set(k, (dirEdges.get(k) ?? 0) + 1);
-        }
+        edges.add(ca, cb);
+        edges.add(cb, cc);
+        edges.add(cc, ca);
     }
+    const isPaired = (a: number, b: number): boolean => edges.count(a, b) === 1 && edges.count(b, a) === 1;
     const consistentRoot = new Map<number, boolean>();
     for (let i = 0; i < indices.length; i += 3) {
         const root = find(faceCluster[i / 3] ?? 0);
         if (consistentRoot.get(root) === false) continue;
         const ca = keyOf(indices[i] ?? 0), cb = keyOf(indices[i + 1] ?? 0), cc = keyOf(indices[i + 2] ?? 0);
         if (ca === cb || cb === cc || cc === ca) continue;
-        let ok = true;
-        for (const [from, to] of [[ca, cb], [cb, cc], [cc, ca]] as const) {
-            if (from === to) continue;
-            if (dirEdges.get(edgeOf(from, to)) !== 1 || dirEdges.get(edgeOf(to, from)) !== 1) { ok = false; break; }
-        }
+        const ok = isPaired(ca, cb) && isPaired(cb, cc) && isPaired(cc, ca);
         consistentRoot.set(root, (consistentRoot.get(root) ?? true) && ok);
     }
     const closedRoot = new Map<number, boolean>();
@@ -471,13 +449,12 @@ function tryBakeCelHull(
         const r = find(keyOf(v));
         const c = centroid.get(r);
         if (!c) continue;
-        const k = `${Math.round((positions[v * 3] ?? 0) * 1e4)},${Math.round((positions[v * 3 + 1] ?? 0) * 1e4)},${Math.round((positions[v * 3 + 2] ?? 0) * 1e4)}`;
-        const n = clusters.get(k);
-        if (!n) continue;
+        const n = keyOf(v) * 3;
         const dx = (positions[v * 3] ?? 0) - c[0] / c[3];
         const dy = (positions[v * 3 + 1] ?? 0) - c[1] / c[3];
         const dz = (positions[v * 3 + 2] ?? 0) - c[2] / c[3];
-        outwardDot.set(r, (outwardDot.get(r) ?? 0) + n[0] * dx + n[1] * dy + n[2] * dz);
+        outwardDot.set(r, (outwardDot.get(r) ?? 0)
+            + clusterNormals[n]! * dx + clusterNormals[n + 1]! * dy + clusterNormals[n + 2]! * dz);
     }
     const extrudeSign = (clusterRoot: number): number =>
         (outwardDot.get(clusterRoot) ?? 0) >= 0 ? 1 : -1;
@@ -490,21 +467,21 @@ function tryBakeCelHull(
     const roots = new Int32Array(faceCluster.length);
     for (let f = 0; f < roots.length; f++) roots[f] = find(faceCluster[f]!);
     const surfaceDistance = createHullSurfaceQuery(positions, indices, roots);
-    const hullWidthAt = new Float64Array(clusterKeys.length).fill(width);
-    const visited = new Set<number>();
+    const hullWidthAt = new Float64Array(clusters.count).fill(width);
+    const visited = new Uint8Array(clusters.count);
     for (let v = 0; v < count; v++) {
         const ci = keyOf(v);
-        if (visited.has(ci)) continue;
-        visited.add(ci);
+        if (visited[ci]) continue;
+        visited[ci] = 1;
         const root = find(ci);
         if (!closedRoot.get(root)) continue;
-        const n = clusters.get(clusterKeys[ci]!)!;
-        const len = Math.hypot(n[0], n[1], n[2]);
+        const nx = clusterNormals[ci * 3]!, ny = clusterNormals[ci * 3 + 1]!, nz = clusterNormals[ci * 3 + 2]!;
+        const len = Math.hypot(nx, ny, nz);
         if (len < 1e-12) continue;
         const sign = extrudeSign(root);
         const distance = surfaceDistance(root,
             [positions[v * 3]!, positions[v * 3 + 1]!, positions[v * 3 + 2]!],
-            [-sign * n[0] / len, -sign * n[1] / len, -sign * n[2] / len],
+            [-sign * nx / len, -sign * ny / len, -sign * nz / len],
             width / SHELL_OF_THICKNESS);
         // A normal at a cap/corner can run along a thin component rather than
         // across it, or leave a concavity immediately. Bound it by the component's
@@ -527,15 +504,14 @@ function tryBakeCelHull(
     }
 
     for (let v = 0; v < count; v++) {
-        const k = `${Math.round((positions[v * 3] ?? 0) * 1e4)},${Math.round((positions[v * 3 + 1] ?? 0) * 1e4)},${Math.round((positions[v * 3 + 2] ?? 0) * 1e4)}`;
-        const n = clusters.get(k) ?? [0, 1, 0];
-        const ci = clusterIndex.get(k) ?? 0;
+        const ci = keyOf(v);
+        const nx = clusterNormals[ci * 3]!, ny = clusterNormals[ci * 3 + 1]!, nz = clusterNormals[ci * 3 + 2]!;
         const w = (hullWidthAt[ci] ?? width) * extrudeSign(find(ci));
-        const len = Math.hypot(n[0], n[1], n[2]) || 1;
+        const len = Math.hypot(nx, ny, nz) || 1;
         const o = (count + v) * 3;
-        newPos[o] = (positions[v * 3] ?? 0) + (n[0] / len) * w;
-        newPos[o + 1] = (positions[v * 3 + 1] ?? 0) + (n[1] / len) * w;
-        newPos[o + 2] = (positions[v * 3 + 2] ?? 0) + (n[2] / len) * w;
+        newPos[o] = (positions[v * 3] ?? 0) + (nx / len) * w;
+        newPos[o + 1] = (positions[v * 3 + 1] ?? 0) + (ny / len) * w;
+        newPos[o + 2] = (positions[v * 3 + 2] ?? 0) + (nz / len) * w;
         // Inverted normal: the hull faces inwards, and under cel its band comes
         // out dark anyway — the ink is in the colors.
         newNor[o] = -(normals[v * 3] ?? 0); newNor[o + 1] = -(normals[v * 3 + 1] ?? 0); newNor[o + 2] = -(normals[v * 3 + 2] ?? 0);
