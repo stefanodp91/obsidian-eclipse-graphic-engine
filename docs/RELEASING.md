@@ -38,7 +38,7 @@ gate and report the blocker; a passing subset is not release approval. The sensi
 tracked content, including email literals in the checker itself. Git author metadata is outside
 that content scan; never encode personal identities or address allowlists in source code.
 
-The current [0.2.3 release notes](releases/0.2.3.md) record compatibility and validation status.
+The current [0.2.4 release notes](releases/0.2.4.md) record compatibility and validation status.
 
 ## Publish a release
 
@@ -47,8 +47,8 @@ Create and push an annotated tag from the release commit:
 ```bash
 git switch main
 git pull --ff-only
-git tag -a v0.2.3 -m "Release v0.2.3"
-git push origin v0.2.3
+git tag -a v0.2.4 -m "Release v0.2.4"
+git push origin v0.2.4
 ```
 
 The `Deploy` GitHub Actions workflow then:

@@ -7,6 +7,25 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-30
+
+Patch for the CPU cost of cel: baking outlines, looking for meshes still to bake, and switching cel
+on again. No public export or signature changes, and the baked geometry is the same bit by bit.
+
+### Changed
+
+- Bake outline hulls about four times faster. The analysis asked for the position cluster of a
+  vertex several times per vertex and per index, and built a string key every time; clusters and
+  directed edges now live in typed tables, and so does the surface query. Digest tests pin the
+  emitted buffers to those of 0.2.3.
+- Stop walking the whole scene every frame in baked outline mode. Only the meshes without geometry
+  yet are looked at every frame, so they still bake on the first possible one. Meshes that are
+  baked, refused or excluded leave the queue; those below the size threshold or above the instance
+  cap are looked at in turn, sixteen per frame. Marking a mesh with `markCelOutlineEssential` or
+  `markCelOutlineNoHullFallback` puts it back in the queue.
+- Thaw only frozen materials when cel is switched on. `Material.unfreeze()` walks every mesh of the
+  scene, so a host repeating the switch-on paid for materials × meshes to change nothing.
+
 ## [0.2.3] - 2026-09-15
 
 Patch for baked cel outlines on meshes whose world matrix is frozen before the bake. It also carries
@@ -181,7 +200,8 @@ new release commit and therefore differ from the ones published on 2026-09-06.
 
 - Initial independent release of the Babylon.js core, Capacitor adapters and Endless Shark sample.
 
-[Unreleased]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.2.1...v0.2.3
 [0.2.1]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/stefanodp91/obsidian-eclipse-graphic-engine/compare/v0.1.1...v0.2.0
