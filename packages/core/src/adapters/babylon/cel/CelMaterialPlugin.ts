@@ -961,6 +961,16 @@ export function registerCelPlugin(): void {
  *  observable would be undone one instruction later. */
 let unfreezeSub: Nullable<() => void> = null;
 
+/** Unfreezes a material, if it is frozen at all.
+ *
+ *  ⚠️ The check is the point: `Material.unfreeze()` marks the material dirty by
+ *  walking EVERY mesh of the scene. Called blindly on every live material — and
+ *  the switch-on repeats on each re-render of its host, see `optedOut` — it costs
+ *  materials × meshes to change nothing. */
+function thaw(material: Material): void {
+    if (material.isFrozen) material.unfreeze();
+}
+
 function keepCelMaterialsThawed(scene: Scene): () => void {
     const pending: Material[] = [];
     const onNew = scene.onNewMaterialAddedObservable.add((material) => {
@@ -971,7 +981,7 @@ function keepCelMaterialsThawed(scene: Scene): () => void {
         // Under the `celFreezeMaterials` measurement lever the unfreeze has to be
         // skipped, or it would cancel exactly what the lever is there to measure.
         if (!shouldFreezeUnderCel()) {
-            for (const m of pending) m.unfreeze();
+            for (const m of pending) thaw(m);
         }
         pending.length = 0;
     });
@@ -1006,7 +1016,7 @@ export function setCelPluginEnabled(scene: Nullable<Scene>, enabled: boolean): v
         // one by one would be exactly the per-call-site work the plugin exists to
         // avoid. The cost (no skipped re-bind) is one of the items the perf gate
         // has to measure.
-        if (enabled && !shouldFreezeUnderCel()) material.unfreeze();
+        if (enabled && !shouldFreezeUnderCel()) thaw(material);
         plugin.isEnabled = enabled;
     }
 }
