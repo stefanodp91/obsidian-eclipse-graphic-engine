@@ -14,14 +14,14 @@ on again. No public export or signature changes, and the baked geometry is the s
 
 ### Changed
 
-- Bake outline hulls about four times faster. The analysis asked for the position cluster of a
+- Bake outline hulls three to four times faster. The analysis asked for the position cluster of a
   vertex several times per vertex and per index, and built a string key every time; clusters and
   directed edges now live in typed tables, and so does the surface query. Digest tests pin the
   emitted buffers to those of 0.2.3.
-- Stop walking the whole scene every frame in baked outline mode. Only the meshes without geometry
-  yet are looked at every frame, so they still bake on the first possible one. Meshes that are
-  baked, refused or excluded leave the queue; those below the size threshold or above the instance
-  cap are looked at in turn, sixteen per frame. Marking a mesh with `markCelOutlineEssential` or
+- Stop walking the whole scene every frame in baked outline mode. A mesh bakes when it is announced,
+  as before, and only those without geometry yet are looked at every frame. Meshes that are baked,
+  refused or excluded leave the queue; those below the size threshold or above the instance cap are
+  looked at in turn, sixteen per frame. Marking a mesh with `markCelOutlineEssential` or
   `markCelOutlineNoHullFallback` puts it back in the queue.
 - Thaw only frozen materials when cel is switched on. `Material.unfreeze()` walks every mesh of the
   scene, so a host repeating the switch-on paid for materials × meshes to change nothing.
