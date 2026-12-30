@@ -330,9 +330,9 @@ function applyHull(mesh: object, on: boolean): void {
 let hullObserver: { remove(): void } | null = null;
 
 /** The meshes BAKED mode still has to look at (see `HullBakeQueue`). It has to be
- *  kept so it can be disposed: the first draft only ever added its per-frame
- *  observer, and every remount of the pipeline (world change, quality change)
- *  accumulated one more, on a world that is already CPU-bound. */
+ *  kept so it can be disposed: the first draft only ever added its observer, and
+ *  every remount of the pipeline (world change, quality change) accumulated one more,
+ *  on a world that is already CPU-bound. */
 let hullBakeQueue: HullBakeQueue | null = null;
 
 /**

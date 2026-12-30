@@ -54,6 +54,8 @@ export function clusterByPosition(positions: Data, normals: Data): PositionClust
             cluster = count++;
             table[slot] = cluster;
             cells[cluster * 3] = x; cells[cluster * 3 + 1] = y; cells[cluster * 3 + 2] = z;
+            // Negative zero is the identity of addition: from +0, a normal of -0 would lose its sign.
+            sums.fill(-0, cluster * 3, cluster * 3 + 3);
         }
         of[v] = cluster;
         sums[cluster * 3]! += normals[v * 3] ?? 0;

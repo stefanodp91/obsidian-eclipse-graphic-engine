@@ -185,8 +185,8 @@ function cullingOnVariant(mat: Material): Material | null {
     return clone;
 }
 
-/** The mesh already has the hull baked in. Needed by the caller that sweeps per
- *  frame: «already baked» and «refused» both answer false to baking, but only the
+/** The mesh already has the hull baked in. Needed by the caller that may look
+ *  at a mesh twice: «already baked» and «refused» both answer false to baking, but only the
  *  second has to fall back to the per-mesh hull. */
 export function isCelHullBaked(mesh: object): boolean {
     return bakedHulls.has(mesh);
@@ -570,7 +570,7 @@ function tryBakeCelHull(
     // (`Geometry._updateBoundingInfo` → `BoundingBox.reConstruct` without a world matrix), and
     // only the next world-matrix evaluation moves it back into place. A mesh whose world matrix
     // was frozen before this bake never gets that evaluation — a static prop placed and frozen by
-    // its spawner, then baked by the per-frame sweep: its world box stays around the model's local
+    // its spawner, then baked on a later frame: its world box stays around the model's local
     // origin, frustum culling drops the mesh and every bounding-box intersection test misses it.
     // The box is refreshed here against the cached world matrix, which a frozen matrix still
     // provides. A thin-instance master takes the thin-instance refresh instead: the plain one

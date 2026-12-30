@@ -1,8 +1,9 @@
 // Which meshes the baked outline still has to look at, frame by frame.
 //
-// Meshes are born EMPTY: `new Mesh()` joins the scene before anyone gives it vertices, so a bake
-// at birth finds nothing. Walking the whole scene every frame catches them all, and costs a look at
-// every mesh forever, on a frame that is already CPU-bound. The queue keeps only the open cases.
+// Meshes are born EMPTY: `new Mesh()` joins the scene before anyone gives it vertices. Most get
+// them in the same task and bake when Babylon announces them; a pool may fill them much later.
+// Walking the whole scene every frame catches them all, and costs a look at every mesh forever, on
+// a frame that is already CPU-bound. The queue keeps only the open cases.
 
 import type { AbstractMesh, Scene } from '@babylonjs/core';
 import { Mesh } from '@babylonjs/core';
@@ -20,7 +21,7 @@ export enum HullVerdict {
 const PARKED_PER_FRAME = 16;
 
 export class HullBakeQueue {
-    /** Never examined with geometry: looked at every frame, so they bake on the first possible one. */
+    /** No geometry yet: looked at every frame, so they bake on the first possible one. */
     private readonly fresh = new Set<Mesh>();
     /** Insertion order is the rotation: a mesh that stays parked goes back to the end. */
     private readonly parked = new Set<Mesh>();
@@ -32,7 +33,7 @@ export class HullBakeQueue {
     constructor(private readonly scene: Scene, private readonly examine: (mesh: Mesh) => HullVerdict) {
         for (const mesh of scene.meshes) this.enqueue(mesh);
         this.examineFresh();
-        const added = scene.onNewMeshAddedObservable.add((mesh) => this.enqueueLate(mesh));
+        const added = scene.onNewMeshAddedObservable.add((mesh) => this.welcome(mesh));
         const removed = scene.onMeshRemovedObservable.add((mesh) => this.forget(mesh));
         const frame = scene.onBeforeRenderObservable.add(() => this.advance());
         this.unsubscribe = () => {
@@ -64,18 +65,23 @@ export class HullBakeQueue {
 
     /** Takes in the meshes born since the last frame.
      *
-     *  ⚠️ Babylon announces a new mesh on a LATER task (`Tools.SetImmediate`), after a frame may
-     *  already have drawn it bare. New meshes are appended to the scene's list, so its tail tells
+     *  ⚠️ Babylon announces a new mesh on a LATER task (`Tools.SetImmediate`): a frame can come
+     *  first and draw it bare. New meshes are appended to the scene's list, so its tail tells
      *  them at once: the walk ends at the first one already known. */
     private enqueueNewborn(): void {
         const { meshes } = this.scene;
         for (let i = meshes.length - 1; i >= 0 && !this.known.has(meshes[i]!); i--) this.enqueue(meshes[i]!);
     }
 
-    /** The announcement, for what the tail missed: a removal moves the last mesh into the hole it
-     *  leaves. By now the mesh may be gone again. */
-    private enqueueLate(mesh: AbstractMesh): void {
-        if (!this.known.has(mesh) && this.scene.meshes.includes(mesh)) this.enqueue(mesh);
+    /** The announcement. A mesh that got its geometry in the task that created it is examined
+     *  here, between two frames, rather than inside the next one. It also covers what the tail
+     *  misses: a removal moves the last mesh into the hole it leaves. By now the mesh may be gone. */
+    private welcome(mesh: AbstractMesh): void {
+        if (!this.known.has(mesh)) {
+            if (!this.scene.meshes.includes(mesh)) return;
+            this.enqueue(mesh);
+        }
+        if (this.fresh.has(mesh as Mesh)) this.examineIfBorn(mesh as Mesh);
     }
 
     private forget(mesh: AbstractMesh): void {
@@ -91,11 +97,13 @@ export class HullBakeQueue {
     }
 
     private examineFresh(): void {
-        for (const mesh of this.fresh) {
-            if (mesh.getTotalVertices() === 0) continue;
-            this.fresh.delete(mesh);
-            this.look(mesh);
-        }
+        for (const mesh of this.fresh) this.examineIfBorn(mesh);
+    }
+
+    private examineIfBorn(mesh: Mesh): void {
+        if (mesh.getTotalVertices() === 0) return;
+        this.fresh.delete(mesh);
+        this.look(mesh);
     }
 
     private examineSomeParked(): void {

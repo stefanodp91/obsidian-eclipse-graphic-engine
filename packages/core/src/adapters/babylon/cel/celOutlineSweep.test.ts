@@ -57,6 +57,33 @@ it('finds a newborn that a removal moved away from the end of the scene list', a
     expect(isCelHullBaked(moved)).toBe(true);
 });
 
+it('bakes a mesh born with geometry when it is announced, without waiting for a frame', async () => {
+    const scene = sweptScene();
+    const mesh = box(scene, 1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(isCelHullBaked(mesh)).toBe(true);
+});
+
+it('stops looking, by frame and by announcement, once the mode is off', async () => {
+    const scene = sweptScene();
+    setCelOutlineHullMode(scene, false);
+    const mesh = box(scene, 1);
+    frames(scene, 2);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    markCelOutlineEssential(mesh);
+    frames(scene, 2);
+    expect(isCelHullBaked(mesh)).toBe(false);
+});
+
+it('leaves one queue behind when the mode is switched on again', () => {
+    const scene = sweptScene();
+    setCelOutlineHullMode(scene, true, 0.035, undefined, MIN_DIAGONAL, true);
+    const empty = new Mesh('empty', scene);
+    const look = vi.spyOn(empty, 'getTotalVertices');
+    frames(scene);
+    expect(look).toHaveBeenCalledTimes(1);
+});
+
 it('never looks again at meshes that are settled', () => {
     const scene = sweptScene();
     const baked = box(scene, 1);
@@ -132,10 +159,24 @@ it('bakes a mass-instanced mesh once its instances drop under the cap', () => {
     expect(isCelHullBaked(mesh)).toBe(true);
 });
 
-it('forgets a disposed mesh and adopts one that returns to the scene', () => {
+it('forgets a disposed mesh, whether it was new, waiting or parked', async () => {
     const scene = sweptScene();
-    const gone = new Mesh('gone', scene);
-    gone.dispose();
+    const unseen = new Mesh('unseen', scene);
+    unseen.dispose();
+    const waiting = new Mesh('waiting', scene);
+    const parked = box(scene, 0.1);
+    frames(scene);
+    waiting.dispose();
+    parked.dispose();
+    const looks = [unseen, waiting, parked].map((mesh) => vi.spyOn(mesh, 'getTotalVertices'));
+    looks.push(vi.spyOn(parked, 'getBoundingInfo') as never);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    frames(scene, PATIENCE);
+    for (const look of looks) expect(look).not.toHaveBeenCalled();
+});
+
+it('adopts a mesh that returns to the scene', () => {
+    const scene = sweptScene();
     const back = new Mesh('back', scene);
     back.material = new StandardMaterial('cel', scene);
     scene.removeMesh(back);
