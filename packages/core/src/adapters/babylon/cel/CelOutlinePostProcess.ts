@@ -33,6 +33,7 @@ import {
 // free, count.
 import '@babylonjs/core/Rendering/outlineRenderer';
 import { bakeCelHullIntoMesh, isCelHullBaked } from './celHull';
+import { HullBakeQueue, HullVerdict } from './hullBakeQueue';
 
 export interface CelOutlineOptions {
     color: Color3;
@@ -325,14 +326,14 @@ function applyHull(mesh: object, on: boolean): void {
     m.renderOutline = on;
 }
 
-/** Observer that dresses the heroes born AFTER the switch-on. */
+/** Observer that dresses the heroes born AFTER the switch-on (per-mesh mode). */
 let hullObserver: { remove(): void } | null = null;
 
-/** The per-frame sweep of BAKED mode (see below). It has to be kept so it can be
- *  removed: the first draft only ever added it, and every remount of the pipeline
- *  (world change, quality change) accumulated one more — each one a pass over
- *  `scene.meshes` every frame, on a world that is already CPU-bound. */
-let hullBakeSweep: { remove(): void } | null = null;
+/** The meshes BAKED mode still has to look at (see `HullBakeQueue`). It has to be
+ *  kept so it can be disposed: the first draft only ever added its per-frame
+ *  observer, and every remount of the pipeline (world change, quality change)
+ *  accumulated one more, on a world that is already CPU-bound. */
+let hullBakeQueue: HullBakeQueue | null = null;
 
 /**
  * Switches the hull outline on for the essential meshes.
@@ -343,19 +344,17 @@ let hullBakeSweep: { remove(): void } | null = null;
  * is mounted, the result was ZERO meshes with a hull — with a twenty-fps gain
  * that looked like the solution and was in fact simply the absence of the
  * outline. Measured, not assumed: `renderOutline` true on 0 meshes out of 729.
+ *
+ * In BAKED mode the border geometry is attached to the mesh instead of
+ * switching `renderOutline` on. Zero extra draw calls — see the note in
+ * `bakeCelHullIntoMesh` for the measurements that justify a third mode existing.
+ * Baking is irreversible at runtime: it only goes away on reload.
  */
-/** The hull in BAKED mode: the border geometry is attached to the mesh instead of
- *  switching `renderOutline` on. Zero extra draw calls — see the note in
- *  `bakeCelHullIntoMesh` for the measurements that justify a third mode existing.
- *  Baking is irreversible at runtime: it only goes away on reload. */
-let hullBaked = false;
-
 export function setCelOutlineHullMode(
     scene: Scene, on: boolean, width = 0.035, color?: Color3, minDiagonal = 0,
     baked = false, maxThinInstances = Number.POSITIVE_INFINITY,
 ): void {
     hullMode = on;
-    hullBaked = baked;
     hullWidth = width;
     hullMinDiagonal = minDiagonal;
     hullMaxThinInstances = maxThinInstances;
@@ -363,8 +362,8 @@ export function setCelOutlineHullMode(
 
     hullObserver?.remove();
     hullObserver = null;
-    hullBakeSweep?.remove();
-    hullBakeSweep = null;
+    hullBakeQueue?.dispose();
+    hullBakeQueue = null;
 
     // ⚠️ The hull dresses EVERYTHING that is not excluded, not just the heroes.
     //
@@ -388,59 +387,50 @@ export function setCelOutlineHullMode(
         return dx * dx + dy * dy + dz * dz >= hullMinDiagonal * hullMinDiagonal;
     };
 
-    const dress = (mesh: AbstractMesh, enable: boolean): void => {
-        if (!hullBaked) { applyHull(mesh, enable); return; }
-        // Clear a prior classic/fallback pass even when turning baked mode off.
-        // A successfully baked mesh must never retain a second outline pass.
-        applyHull(mesh, false);
-        if (!enable) return;
-        // ⚠️ Baking CANNOT happen when the mesh is born: `new Mesh()` adds it to
-        // the scene BEFORE `applyToMesh` gives it its vertices, and baking over
-        // empty geometry is a silent no-op. It bakes on the first frame in which
-        // the geometry is there — the delay is invisible (the mesh is born
-        // off-screen, in the prewarm or beyond the fog).
-        if (mesh instanceof Mesh && mesh.getTotalVertices() > 0) {
-            // Already baked = never touch it again: without this early exit, on
-            // the next pass baking answers false («already done») and a baked
-            // hero would ALSO get the per-mesh hull — a double outline and one
-            // draw call given away, per mesh, forever.
-            if (isCelHullBaked(mesh)) return;
-            // MASS species: above the thin-instance cap the hull is not baked
-            // (see `hullMaxThinInstances`). Skipped without memoizing: the count
-            // can grow later, and a permanent refusal here would be decided on a
-            // number that is not yet true.
-            if (mesh.thinInstanceCount > hullMaxThinInstances && !isEssential(mesh)) return;
-            const baked = bakeCelHullIntoMesh(mesh, hullWidth, hullColor);
-            // The HEROES that baking refuses (non-Standard material — a PBR
-            // character above all) keep the per-mesh hull: that is one draw
-            // call each, and there is a handful of them. Heroes only: for the
-            // scenery that cannot be baked, the rim draws the stroke.
-            if (!baked && isEssential(mesh) && !noHullFallback.has(mesh)) applyHull(mesh, true);
-        }
-    };
-
+    if (on && baked) {
+        hullBakeQueue = new HullBakeQueue(scene, (mesh) => {
+            if (outlineExcluded.has(mesh)) return HullVerdict.Settled;
+            return wants(mesh) ? dressBaked(mesh) : HullVerdict.Parked;
+        });
+        return;
+    }
+    // Off in either mode, or on in per-mesh mode: the pass is a switch on the mesh.
     for (const mesh of scene.meshes) {
-        if (wants(mesh)) dress(mesh, on);
+        if (wants(mesh)) applyHull(mesh, on);
     }
     if (!on) return;
     hullObserver = scene.onNewMeshAddedObservable.add((mesh) => {
-        if (wants(mesh)) dress(mesh, true);
+        if (wants(mesh)) applyHull(mesh, true);
     });
-    if (hullBaked) {
-        // A per-frame sweep for meshes born empty (see above): the predicate and
-        // the WeakSets (baked + refused) reduce the pass to one lookup per mesh.
-        const obs = scene.onBeforeRenderObservable.add(() => {
-            for (const mesh of scene.meshes) {
-                if (wants(mesh)) dress(mesh, true);
-            }
-        });
-        hullBakeSweep = { remove: () => scene.onBeforeRenderObservable.remove(obs) };
-    }
+}
+
+/** Bakes the hull into a mesh that wants one, or settles for the alternative. */
+function dressBaked(mesh: Mesh): HullVerdict {
+    // Clear a prior classic/fallback pass: a successfully baked mesh must never
+    // retain a second outline pass.
+    applyHull(mesh, false);
+    // Already baked = never touch it again: baking would answer false («already
+    // done») and a baked hero would ALSO get the per-mesh hull — a double outline
+    // and one draw call given away, per mesh, forever.
+    if (isCelHullBaked(mesh)) return HullVerdict.Settled;
+    // MASS species: above the thin-instance cap the hull is not baked (see
+    // `hullMaxThinInstances`). Parked rather than settled: the count can change
+    // later, and a permanent refusal here would be decided on a number that is
+    // not yet true.
+    if (mesh.thinInstanceCount > hullMaxThinInstances && !isEssential(mesh)) return HullVerdict.Parked;
+    const baked = bakeCelHullIntoMesh(mesh, hullWidth, hullColor);
+    // The HEROES that baking refuses (non-Standard material — a PBR character
+    // above all) keep the per-mesh hull: that is one draw call each, and there is
+    // a handful of them. Heroes only: for the scenery that cannot be baked, the
+    // rim draws the stroke.
+    if (!baked && isEssential(mesh) && !noHullFallback.has(mesh)) applyHull(mesh, true);
+    return HullVerdict.Settled;
 }
 
 /** Declares a mesh essential to the outline. */
 export function markCelOutlineEssential(mesh: object): void {
     outlineEssential.add(mesh);
+    hullBakeQueue?.reconsider(mesh);
 }
 
 /** Heroes that must NOT fall back to the `renderOutline` hull when baking
@@ -455,6 +445,7 @@ const noHullFallback = new WeakSet<object>();
  *  post-process G-buffer, where it costs nothing per mesh). */
 export function markCelOutlineNoHullFallback(mesh: object): void {
     noHullFallback.add(mesh);
+    hullBakeQueue?.reconsider(mesh);
 }
 
 /** A mesh is a hero if either it or the master it is instanced from is one:

@@ -1,0 +1,113 @@
+// Which meshes the baked outline still has to look at, frame by frame.
+//
+// Meshes are born EMPTY: `new Mesh()` joins the scene before anyone gives it vertices, so a bake
+// at birth finds nothing. Walking the whole scene every frame catches them all, and costs a look at
+// every mesh forever, on a frame that is already CPU-bound. The queue keeps only the open cases.
+
+import type { AbstractMesh, Scene } from '@babylonjs/core';
+import { Mesh } from '@babylonjs/core';
+
+/** What a look at a mesh with geometry concluded. */
+export enum HullVerdict {
+    /** Baked, refused or excluded: nothing about it changes by itself. */
+    Settled,
+    /** Not eligible NOW (too small, too many instances), on a measurement that can change. */
+    Parked,
+}
+
+/** Parked meshes looked at again per frame. Their measurement rarely changes, so a fixed budget
+ *  goes around them instead of a pass over all of them. */
+const PARKED_PER_FRAME = 16;
+
+export class HullBakeQueue {
+    /** Never examined with geometry: looked at every frame, so they bake on the first possible one. */
+    private readonly fresh = new Set<Mesh>();
+    /** Insertion order is the rotation: a mesh that stays parked goes back to the end. */
+    private readonly parked = new Set<Mesh>();
+    /** Everything that has entered the queue and is still in the scene, instances included. */
+    private known = new WeakSet<AbstractMesh>();
+    private readonly unsubscribe: () => void;
+
+    /** Examines at once whatever already has geometry; the rest follows frame by frame. */
+    constructor(private readonly scene: Scene, private readonly examine: (mesh: Mesh) => HullVerdict) {
+        for (const mesh of scene.meshes) this.enqueue(mesh);
+        this.examineFresh();
+        const added = scene.onNewMeshAddedObservable.add((mesh) => this.enqueueLate(mesh));
+        const removed = scene.onMeshRemovedObservable.add((mesh) => this.forget(mesh));
+        const frame = scene.onBeforeRenderObservable.add(() => this.advance());
+        this.unsubscribe = () => {
+            scene.onNewMeshAddedObservable.remove(added);
+            scene.onMeshRemovedObservable.remove(removed);
+            scene.onBeforeRenderObservable.remove(frame);
+        };
+    }
+
+    /** Reopens the case of a mesh whose eligibility was just redeclared. */
+    reconsider(mesh: object): void {
+        if (!(mesh instanceof Mesh) || this.fresh.has(mesh) || !this.scene.meshes.includes(mesh)) return;
+        this.parked.delete(mesh);
+        this.fresh.add(mesh);
+    }
+
+    dispose(): void {
+        this.unsubscribe();
+        this.known = new WeakSet();
+        this.fresh.clear();
+        this.parked.clear();
+    }
+
+    /** Instances draw the hull of their master and own no geometry: they are never a case. */
+    private enqueue(mesh: AbstractMesh): void {
+        this.known.add(mesh);
+        if (mesh instanceof Mesh) this.fresh.add(mesh);
+    }
+
+    /** Takes in the meshes born since the last frame.
+     *
+     *  ⚠️ Babylon announces a new mesh on a LATER task (`Tools.SetImmediate`), after a frame may
+     *  already have drawn it bare. New meshes are appended to the scene's list, so its tail tells
+     *  them at once: the walk ends at the first one already known. */
+    private enqueueNewborn(): void {
+        const { meshes } = this.scene;
+        for (let i = meshes.length - 1; i >= 0 && !this.known.has(meshes[i]!); i--) this.enqueue(meshes[i]!);
+    }
+
+    /** The announcement, for what the tail missed: a removal moves the last mesh into the hole it
+     *  leaves. By now the mesh may be gone again. */
+    private enqueueLate(mesh: AbstractMesh): void {
+        if (!this.known.has(mesh) && this.scene.meshes.includes(mesh)) this.enqueue(mesh);
+    }
+
+    private forget(mesh: AbstractMesh): void {
+        this.known.delete(mesh);
+        this.fresh.delete(mesh as Mesh);
+        this.parked.delete(mesh as Mesh);
+    }
+
+    private advance(): void {
+        this.enqueueNewborn();
+        this.examineFresh();
+        this.examineSomeParked();
+    }
+
+    private examineFresh(): void {
+        for (const mesh of this.fresh) {
+            if (mesh.getTotalVertices() === 0) continue;
+            this.fresh.delete(mesh);
+            this.look(mesh);
+        }
+    }
+
+    private examineSomeParked(): void {
+        let budget = Math.min(PARKED_PER_FRAME, this.parked.size);
+        for (const mesh of this.parked) {
+            if (budget-- <= 0) break;
+            this.parked.delete(mesh);
+            this.look(mesh);
+        }
+    }
+
+    private look(mesh: Mesh): void {
+        if (this.examine(mesh) === HullVerdict.Parked) this.parked.add(mesh);
+    }
+}
