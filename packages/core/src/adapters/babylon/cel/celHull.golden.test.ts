@@ -14,6 +14,8 @@ const SHAPES: Record<string, (scene: Scene) => Mesh> = {
     smoothSphere: (s) => MeshBuilder.CreateSphere('smooth', { diameter: 0.06, segments: 12 }, s),
     knot: (s) => MeshBuilder.CreateTorusKnot('knot', { radius: 0.5, tube: 0.06, radialSegments: 64, tubularSegments: 12 }, s),
     cone: (s) => MeshBuilder.CreateCylinder('cone', { height: 1, diameterTop: 0, diameterBottom: 0.3, tessellation: 9 }, s),
+    // Its opposite walls are close enough to thin the hull: the wall search shows in the digest.
+    slab: (s) => MeshBuilder.CreateIcoSphere('slab', { radiusX: 0.2, radiusY: 0.03, radiusZ: 0.2, subdivisions: 3 }, s),
     openTube: (s) => MeshBuilder.CreateCylinder('open', { height: 1, diameter: 0.3, cap: Mesh.NO_CAP }, s),
     mixed: (s) => {
         const parts = [

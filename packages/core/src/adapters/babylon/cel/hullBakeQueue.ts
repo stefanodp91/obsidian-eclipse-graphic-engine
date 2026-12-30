@@ -17,7 +17,7 @@ export enum HullVerdict {
 }
 
 /** Parked meshes looked at again per frame. Their measurement rarely changes, so a fixed budget
- *  goes around them instead of a pass over all of them. */
+ *  goes around them instead of a pass over all of them: with 600 parked, a turn lasts 38 frames. */
 const PARKED_PER_FRAME = 16;
 
 export class HullBakeQueue {
@@ -74,8 +74,7 @@ export class HullBakeQueue {
     }
 
     /** The announcement. A mesh that got its geometry in the task that created it is examined
-     *  here, between two frames, rather than inside the next one. It also covers what the tail
-     *  misses: a removal moves the last mesh into the hole it leaves. By now the mesh may be gone. */
+     *  here, between two frames, rather than inside the next one. By now it may be gone. */
     private welcome(mesh: AbstractMesh): void {
         if (!this.known.has(mesh)) {
             if (!this.scene.meshes.includes(mesh)) return;

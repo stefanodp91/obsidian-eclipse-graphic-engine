@@ -43,18 +43,17 @@ it('bakes a mesh on the first frame it has geometry, however late', () => {
     expect(isCelHullBaked(mesh)).toBe(true);
 });
 
-it('finds a newborn that a removal moved away from the end of the scene list', async () => {
+it('finds the newborns of a frame that also removed an older mesh', () => {
     const scene = sweptScene();
     const old = box(scene, 1);
     box(scene, 1);
     frames(scene);
-    const moved = box(scene, 1);
+    const before = box(scene, 1);
     old.dispose();
-    box(scene, 1);
-    // Babylon announces new meshes on a later task.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    const after = box(scene, 1);
+    // No task in between: only the walk from the end of the list can find them.
     frames(scene);
-    expect(isCelHullBaked(moved)).toBe(true);
+    expect([before, after].map(isCelHullBaked)).toEqual([true, true]);
 });
 
 it('bakes a mesh born with geometry when it is announced, without waiting for a frame', async () => {
@@ -179,8 +178,8 @@ it('adopts a mesh that returns to the scene', () => {
     const scene = sweptScene();
     const back = new Mesh('back', scene);
     back.material = new StandardMaterial('cel', scene);
-    scene.removeMesh(back);
     frames(scene);
+    scene.removeMesh(back);
     VertexData.CreateBox({ size: 1 }).applyToMesh(back);
     frames(scene, 2);
     expect(isCelHullBaked(back)).toBe(false);

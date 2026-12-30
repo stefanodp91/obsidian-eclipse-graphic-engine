@@ -42,6 +42,13 @@ exports[`emits the same buffers for openTube 1`] = `
 }
 `;
 
+exports[`emits the same buffers for slab 1`] = `
+{
+  "culled": "b3c105213d4fc45f",
+  "twoSided": "b3c105213d4fc45f",
+}
+`;
+
 exports[`emits the same buffers for smoothSphere 1`] = `
 {
   "culled": "28290a7bdecf9d20",
