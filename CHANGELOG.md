@@ -26,6 +26,12 @@ on again. No public export or signature changes, and the baked geometry is the s
 - Thaw only frozen materials when cel is switched on. `Material.unfreeze()` walks every mesh of the
   scene, so a host repeating the switch-on paid for materials × meshes to change nothing.
 
+### Fixed
+
+- `installMasterTick()` no longer skips, for one frame, the callback that follows one removed while
+  the frame is running, as a callback that unregisters itself does. Removal and addition during a
+  frame now behave as on a bare Babylon scene.
+
 ## [0.2.3] - 2026-09-15
 
 Patch for baked cel outlines on meshes whose world matrix is frozen before the bake. It also carries
